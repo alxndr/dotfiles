@@ -186,8 +186,39 @@ vim.cmd [[
 
 
 -- Comment config
-require('Comment.ft').racket = { '#;%s', '#| %s |#' }
-require('Comment').setup()
+local comment_filetypes = require('Comment.ft')
+comment_filetypes.racket = { '#;%s', '#| %s |#' }
+-- Raku: `#` to end of line, and "embedded comments" `#`( … )` for blocks
+-- (any bracket pair works; parens are the conventional choice)
+comment_filetypes.raku = { '#%s', '#`(%s)' }
+require('Comment').setup({
+  -- Workaround for a Comment.nvim bug on Neovim 0.12+ (the plugin's last
+  -- release predates it): `vim.treesitter.get_parser()` now returns nil
+  -- instead of raising an error when a buffer has no treesitter parser.
+  -- Comment.nvim guards that call with `pcall`, so it carries on with nil and
+  -- crashes ("[Comment.nvim] nil"), breaking commenting in every filetype
+  -- with no installed parser (e.g. Raku). A commentstring returned from
+  -- `pre_hook` skips the plugin's treesitter lookup, so supply one ourselves
+  -- whenever there's no parser; with a parser, return nil and let the plugin
+  -- do its usual language-at-cursor detection (e.g. JS inside HTML).
+  pre_hook = function(comment_context)
+    local parser = vim.treesitter.get_parser(0, nil, { error = false })
+    if parser ~= nil then
+      return nil
+    end
+    local filetype = vim.bo.filetype
+    local configured_commentstring = comment_filetypes.get(filetype, comment_context.ctype)
+    if configured_commentstring ~= nil then
+      return configured_commentstring
+    end
+    local is_linewise = comment_context.ctype == require('Comment.utils').ctype.linewise
+    if is_linewise and vim.bo.commentstring ~= '' then
+      return vim.bo.commentstring
+    end
+    -- Same error the plugin would raise itself (it reads `.msg`).
+    error({ msg = filetype .. " doesn't support block comments!" })
+  end,
+})
 
 
 -- cmp config

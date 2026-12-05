@@ -92,7 +92,7 @@ require 'paq' {
   'hrsh7th/cmp-buffer';              -- something for nvim-cmp
   'hrsh7th/cmp-nvim-lsp';            -- "LSP source for nvim-cmp"
   'mfussenegger/nvim-lint';          -- linter
-  -- 'neovim/nvim-lspconfig';           -- LSP config
+  'neovim/nvim-lspconfig';           -- per-server LSP settings (its `lsp/*.lua` files); nvim 0.12's `vim.lsp.enable()` needs these
   'arkav/lualine-lsp-progress';      -- show LSP server status in lualine
   'mason-org/mason.nvim';            -- LSP plugins manager
   'mason-org/mason-lspconfig.nvim';  -- auto-installs (via Mason) the LSP servers enabled below

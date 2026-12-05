@@ -191,6 +191,8 @@ comment_filetypes.racket = { '#;%s', '#| %s |#' }
 -- Raku: `#` to end of line, and "embedded comments" `#`( … )` for blocks
 -- (any bracket pair works; parens are the conventional choice)
 comment_filetypes.raku = { '#%s', '#`(%s)' }
+-- Crystal only has `#` line comments (Neovim sets no commentstring for it)
+comment_filetypes.crystal = { '#%s' }
 require('Comment').setup({
   -- Workaround for a Comment.nvim bug on Neovim 0.12+ (the plugin's last
   -- release predates it): `vim.treesitter.get_parser()` now returns nil
@@ -463,6 +465,7 @@ vim.lsp.config('astro', {
 vim.lsp.enable({
   'astro',
   'bashls',
+  'crystalline', -- Crystal; `brew install crystalline` (see note in mason-lspconfig below)
   'eslint', -- ni -g vscode-langservers-extracted
   'graphql',
   'html',
@@ -586,6 +589,10 @@ require('mason-lspconfig').setup({
     'tailwindcss',
     'ts_ls',
     -- 'syntaqlite' omitted on purpose — it's a local/custom server, not in the Mason registry (installed separately).
+    -- 'crystalline' omitted on purpose — it compiles Crystal code with a copy of the compiler built
+    -- into it, so it has to match the installed Crystal version. Mason's download is a prebuilt
+    -- binary for one Crystal release; Homebrew's is rebuilt against Homebrew's `crystal`, so the
+    -- two stay in step. Install with `brew install crystalline`.
   },
 })
 
@@ -605,6 +612,29 @@ vim.api.nvim_create_autocmd({ 'BufWritePost', 'InsertLeave', 'BufEnter' }, {
     )
     if #eslint_config > 0 then
       require('lint').try_lint()
+    end
+  end,
+})
+
+-- Crystal: lint with Ameba (https://github.com/crystal-ameba/ameba).
+-- nvim-lint's built-in definition runs `bin/ameba`, which only exists in
+-- projects that add Ameba as a dev dependency and build it with `shards`.
+-- Prefer that project-pinned copy when present; otherwise fall back to a
+-- globally installed `ameba` (brew tap crystal-ameba/ameba && brew install
+-- ameba). Ameba reads the saved file from disk, not the buffer, so it only
+-- runs on open and save. If neither copy exists, skip quietly.
+require('lint').linters.ameba.cmd = function()
+  if vim.fn.executable('bin/ameba') == 1 then
+    return 'bin/ameba'
+  end
+  return 'ameba'
+end
+vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, {
+  pattern = '*.cr',
+  callback = function()
+    local ameba_available = vim.fn.executable('bin/ameba') == 1 or vim.fn.executable('ameba') == 1
+    if ameba_available then
+      require('lint').try_lint('ameba')
     end
   end,
 })
@@ -779,12 +809,33 @@ mappings.add({
 -- nvim-treesitter's `main` branch only installs parsers + queries; enabling
 -- features is left to nvim's built-in treesitter. Folding is already enabled
 -- globally in options.lua via `vim.treesitter.foldexpr()`.
+
+-- Crystal isn't in nvim-treesitter's parser list, so register the community
+-- grammar ourselves (the method nvim-treesitter's README gives for parsers
+-- it doesn't list). The grammar repo ships its own Neovim queries
+-- (highlights, folds, injections, context) in `queries/nvim`, which get
+-- installed alongside the parser. The revision is pinned so `:TSUpdate`
+-- doesn't pick up grammar changes unannounced; bump it by hand.
+vim.api.nvim_create_autocmd('User', {
+  pattern = 'TSUpdate',
+  callback = function()
+    require('nvim-treesitter.parsers').crystal = {
+      install_info = {
+        url = 'https://github.com/crystal-lang-tools/tree-sitter-crystal',
+        revision = '50ca9e6fcfb16a2cbcad59203cfd8ad650e25c49', -- main, 2025-10-12
+        queries = 'queries/nvim',
+      },
+    }
+  end,
+})
+
 require('nvim-treesitter').install {
   'awk',
   'bash',
   'clojure',
   'comment',
   'commonlisp',
+  'crystal', -- custom registration, above
   'css',
   'csv',
   'dockerfile',

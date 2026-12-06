@@ -503,8 +503,25 @@ vim.lsp.config('syntaqlite', {
   root_markers = { 'syntaqlite.toml', '.git' },
 })
 
+-- Astro: markdown is included because astro-ls type-checks the frontmatter of `.md` files in
+-- Astro content collections. But astro-ls can't start without the project's own TypeScript
+-- (`node_modules/typescript/lib`), so attaching it to *every* markdown file (a README in a repo
+-- with no TypeScript) fails with "The `typescript.tsdk` init option is required". So: start it
+-- for a markdown file only inside an Astro project, i.e. below an `astro.config.*` file.
+-- `.astro` files keep the default root detection.
+local astro_config_files = {
+  'astro.config.mjs', 'astro.config.js', 'astro.config.ts', 'astro.config.mts', 'astro.config.cjs',
+}
 vim.lsp.config('astro', {
   filetypes = { 'astro', 'markdown' },
+  root_dir = function(bufnr, on_dir)
+    if vim.bo[bufnr].filetype == 'markdown' then
+      local astro_project_root = vim.fs.root(bufnr, astro_config_files)
+      if astro_project_root then on_dir(astro_project_root) end
+      return -- not calling on_dir means: don't start astro-ls for this buffer
+    end
+    on_dir(vim.fs.root(bufnr, { 'package.json', 'tsconfig.json', 'jsconfig.json', '.git' }))
+  end,
 })
 
 -- Crystal: ignore crystalline's "semantic token" colors and let treesitter do all the coloring.

@@ -193,6 +193,41 @@ comment_filetypes.racket = { '#;%s', '#| %s |#' }
 comment_filetypes.raku = { '#%s', '#`(%s)' }
 -- Crystal only has `#` line comments (Neovim sets no commentstring for it)
 comment_filetypes.crystal = { '#%s' }
+
+-- Crystal indentation: Neovim has no indent rules for Crystal, so use
+-- nvim-treesitter's treesitter-based indenting with the rules in
+-- nvim/queries/crystal/indents.scm.
+--
+-- `indentkeys` says when to re-indent the line being typed:
+--   - `=end`, `=else`, …: as soon as the line starts with that word, so it
+--     snaps back out to line up with its block
+--   - `*<CR>`: on Enter, before moving to the next line. Needed for `elsif`
+--     and `when`, which can't be placed until the rest of the line is typed
+--     (the code doesn't parse yet when the word itself is finished).
+-- (Vim's Ruby list also has `.` and `:`, but those re-indent mid-statement,
+-- while the code doesn't parse yet, and put lines in the wrong place.)
+vim.api.nvim_create_autocmd('FileType', {
+  pattern = 'crystal',
+  callback = function(args)
+    vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+    vim.bo[args.buf].indentkeys = '0{,0},0),0],!^F,o,O,*<CR>,=end,=else,=elsif,=when,=in,=ensure,=rescue'
+
+    -- Make <Esc> a plain <Esc> in Crystal buffers. lexima maps it, per
+    -- buffer and on every InsertEnter, so that on leaving insert mode it can
+    -- delete and re-type the `end`s it added (that's what lets `.` repeat a
+    -- multi-line insert). While re-typing, the outer blocks have no `end`
+    -- yet, the code can't be parsed, and both the `end`s and the last typed
+    -- line get mis-indented. The cost: `.` won't repeat an insert that added
+    -- an `end`, in Crystal files only. This autocmd is created after
+    -- lexima's, so it runs after it and the mapping sticks.
+    vim.api.nvim_create_autocmd('InsertEnter', {
+      buffer = args.buf,
+      callback = function()
+        vim.keymap.set('i', '<Esc>', '<Esc>', { buffer = args.buf, nowait = true })
+      end,
+    })
+  end,
+})
 require('Comment').setup({
   -- Workaround for a Comment.nvim bug on Neovim 0.12+ (the plugin's last
   -- release predates it): `vim.treesitter.get_parser()` now returns nil
@@ -383,6 +418,16 @@ vim.cmd [[
   call lexima#add_rule({ 'char': ' ', 'at': '(λ\%#)', 'input': ' [', 'input_after': ']   ', 'filetype': ['lisp', 'scheme', 'racket'] })
   " markdown: suppress the default [ ] -> [  ] space-padding expansion so checkbox list items work cleanly
   call lexima#add_rule({ 'char': '<Space>', 'at': '\[\%#]', 'filetype': 'markdown' })
+  " crystal: pressing Enter after a line that opens a block adds the matching
+  " `end` below the cursor (lexima ships these "endwise" rules for Ruby, not
+  " Crystal). Adapted from lexima's Ruby rules, plus Crystal's extra block
+  " keywords. Lexima skips it when a matching `end` is already there.
+  "   - `abstract def` and lib `fun` declarations have no body, so no `end`
+  "   - `private`/`protected`/`abstract` prefixes are allowed
+  "   - lines that already contain `end` (one-liners) are skipped
+  call lexima#add_rule(lexima#endwise_rule#make_rule('^\%(.*\<abstract\s\+def\>\)\@!\s*\%(\%(private\|protected\)\s\+\)\?\%(abstract\s\+\)\?\%(module\|class\|struct\|enum\|lib\|union\|annotation\|macro\|def\|if\|unless\|while\|until\|case\|select\)\>\%(.*[^.:@$]\<end\>\)\@!.*\%#$', 'end', 'crystal', []))
+  call lexima#add_rule(lexima#endwise_rule#make_rule('^\s*begin\s*\%#$', 'end', 'crystal', []))
+  call lexima#add_rule(lexima#endwise_rule#make_rule('\%(^\s*#.*\)\@<!\<do\%(\s*|.*|\)\?\s*\%#$', 'end', 'crystal', []))
 ]]
 
 

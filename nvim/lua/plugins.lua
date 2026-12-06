@@ -507,6 +507,18 @@ vim.lsp.config('astro', {
   filetypes = { 'astro', 'markdown' },
 })
 
+-- Crystal: ignore crystalline's "semantic token" colors and let treesitter do all the coloring.
+-- crystalline only re-analyzes a file when it's saved, so after any edit the token positions it
+-- sent are stale and Neovim paints them onto the wrong words (`def` colored as a type, `end` as a
+-- method, a name half one color and half another). Even when fresh they add nothing treesitter
+-- doesn't already color, and its string token covers `#{…}` interpolation as one plain span.
+-- Diagnostics, hover, go-to-definition, etc. are unaffected.
+vim.lsp.config('crystalline', {
+  on_init = function(client)
+    client.server_capabilities.semanticTokensProvider = nil
+  end,
+})
+
 vim.lsp.enable({
   'astro',
   'bashls',

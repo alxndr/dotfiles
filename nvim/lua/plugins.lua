@@ -998,6 +998,13 @@ end, { desc = 'Enable Liquid template syntax for this buffer' })
 -- (nvim-treesitter was archived around April 2026, but has since been unarchived
 -- and is maintained again on its `main` branch, which this config now uses.)
 require('treesitter-context').setup({
+  -- Show only the first line of each context entry. Otherwise a function whose
+  -- parameters are spread over several lines fills the context window with its
+  -- whole signature. The plugin can't collapse the middle (e.g. into
+  -- `def f( ... ) : T`) because each context line is a copy of one buffer line,
+  -- so cutting to the first line is the closest it gets. Applies to every
+  -- language and every multi-line header (e.g. a long `if` condition, too).
+  multiline_threshold = 1,
   on_attach = function(buf)
     return vim.bo[buf].filetype ~= 'markdown'
   end,

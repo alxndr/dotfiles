@@ -665,8 +665,10 @@ require('mason-lspconfig').setup({
     -- 'syntaqlite' omitted on purpose — it's a local/custom server, not in the Mason registry (installed separately).
     -- 'crystalline' omitted on purpose — it compiles Crystal code with a copy of the compiler built
     -- into it, so it has to match the installed Crystal version. Mason's download is a prebuilt
-    -- binary for one Crystal release; Homebrew's is rebuilt against Homebrew's `crystal`, so the
-    -- two stay in step. Install with `brew install crystalline`.
+    -- binary for one Crystal release; Homebrew's is rebuilt against Homebrew's `crystal`, though
+    -- it can lag behind (Dec 2026: crystalline 0.20 was still built for Crystal 1.21 after
+    -- Crystal 1.22 landed). Install with `brew install crystalline`; if it misbehaves after a
+    -- Crystal upgrade, `brew upgrade crystalline`.
   },
 })
 
@@ -703,12 +705,79 @@ require('lint').linters.ameba.cmd = function()
   end
   return 'ameba'
 end
+-- Crystal: report the compiler's own errors (syntax and type errors) by running
+-- `crystal build --no-codegen` on the file. That type-checks the whole program
+-- without producing a binary, so it catches exactly what `crystal run` would.
+-- This is here because crystalline (the Crystal LSP) didn't report any errors
+-- when tested (Dec 2026, crystalline 0.22 + Crystal 1.22): its build logged
+-- "Completed successfully" even for a file with an obvious type error. It also
+-- needs a `shard.yml` at the project root, which quick scripts like Advent of
+-- Code solutions don't have. crystalline stays on for hover, go-to-definition, etc.
+--
+-- `-f json` makes the compiler print errors (on stderr) as a JSON list. The
+-- list is a trace: earlier entries are call sites ("instantiating 'foo(Int32)'")
+-- leading to the real error, which is the last entry. If the real error is in
+-- another file (e.g. a spec calling broken code in solution.cr), it's shown at
+-- the last place in this file that leads to it, naming the other file.
+-- Like Ameba, it reads the saved file from disk, so it runs on open and save.
+require('lint').linters.crystal_build = {
+  name = 'crystal_build',
+  cmd = 'crystal',
+  args = { 'build', '--no-codegen', '--no-color', '-f', 'json' }, -- nvim-lint appends the file path
+  stdin = false,
+  stream = 'stderr',
+  ignore_exitcode = true, -- exit code 1 just means "there were errors"
+  parser = function(output, bufnr)
+    local ok, trace = pcall(vim.json.decode, output)
+    if not ok or type(trace) ~= 'table' or #trace == 0 then
+      return {}
+    end
+    local this_file = vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr))
+    local real_error = trace[#trace]
+
+    -- Where to show it: at the error itself if it's in this file; otherwise at
+    -- the last trace entry in this file (the call that leads to the error).
+    local shown_at, message = nil, real_error.message
+    if vim.fs.normalize(real_error.file) == this_file then
+      shown_at = real_error
+    else
+      for i = #trace, 1, -1 do
+        if vim.fs.normalize(trace[i].file) == this_file then
+          shown_at = trace[i]
+          break
+        end
+      end
+      message = string.format('%s:%d: %s', vim.fn.fnamemodify(real_error.file, ':~:.'), real_error.line, real_error.message)
+    end
+    if not shown_at then
+      return {} -- error is entirely in other files; it'll show when you open them
+    end
+
+    local column = math.max(shown_at.column - 1, 0)
+    local width = type(shown_at.size) == 'number' and shown_at.size > 0 and shown_at.size or 1
+    return { {
+      lnum = shown_at.line - 1,
+      col = column,
+      end_col = column + width,
+      severity = vim.diagnostic.severity.ERROR,
+      source = 'crystal',
+      message = message,
+    } }
+  end,
+}
+
 vim.api.nvim_create_autocmd({ 'BufReadPost', 'BufWritePost' }, {
   pattern = '*.cr',
-  callback = function()
+  callback = function(args)
+    local lint = require('lint')
+    if vim.fn.executable('crystal') == 1 then
+      -- Run from the file's folder, so relative `require`s resolve as they would with `crystal run`.
+      local file_folder = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(args.buf), ':p:h')
+      lint.try_lint('crystal_build', { cwd = file_folder })
+    end
     local ameba_available = vim.fn.executable('bin/ameba') == 1 or vim.fn.executable('ameba') == 1
     if ameba_available then
-      require('lint').try_lint('ameba')
+      lint.try_lint('ameba')
     end
   end,
 })

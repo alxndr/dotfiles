@@ -995,6 +995,7 @@ require('nvim-treesitter').install {
   'lua',
   'markdown',
   'php',
+  'python',
   'racket',
   'ruby',
   'scheme',
